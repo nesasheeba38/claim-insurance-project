@@ -1,0 +1,16 @@
+package com.insurance.enums;
+
+public enum DocumentType {
+    POLICY_DOCUMENT,
+    CLAIM_FORM,
+    MEDICAL_REPORT,
+    POLICE_REPORT,
+    PHOTO_EVIDENCE,
+    INVOICE,
+    RECEIPT,
+    IDENTITY_PROOF,
+    ADDRESS_PROOF,
+    VEHICLE_REGISTRATION,
+    REPAIR_ESTIMATE,
+    OTHER
+}

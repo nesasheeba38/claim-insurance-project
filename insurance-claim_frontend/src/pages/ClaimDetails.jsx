@@ -1,0 +1,173 @@
+import { useEffect, useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import toast from "react-hot-toast";
+import { claimApi, documentApi, policyApi } from "../api/client.js";
+import { useAuth } from "../context/AuthContext.jsx";
+import { inr, statusColor, riskColor } from "../utils/format.js";
+import { ArrowLeft, Upload, FileText, Trash2, ShieldCheck, AlertTriangle, CheckCircle2 } from "lucide-react";
+
+const officerActions = ["Approved","Rejected","Under Review","Settled"];
+const fraudActions = ["Approved","Rejected","Fraud Check Pending"];
+
+export default function ClaimDetails() {
+  const { id } = useParams();
+  const { user } = useAuth();
+  const [claim, setClaim] = useState(null);
+  const [policy, setPolicy] = useState(null);
+  const [docs, setDocs] = useState([]);
+  const [note, setNote] = useState("");
+
+  async function load() {
+    const c = await claimApi.get(id);
+    setClaim(c);
+    if (c) {
+      setPolicy(await policyApi.get(c.policyId));
+      setDocs(await documentApi.list(c.id));
+    }
+  }
+  useEffect(() => { load(); }, [id]);
+
+  async function handleStatus(status) {
+    const updated = await claimApi.updateStatus(claim.id, status, user);
+    setClaim(updated);
+    toast.success(`Marked as ${status}`);
+  }
+  async function handleUpload(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await documentApi.upload(claim.id, file);
+    setDocs(await documentApi.list(claim.id));
+    toast.success("Document uploaded");
+  }
+  async function handleDelete(docId) {
+    await documentApi.remove(docId);
+    setDocs(await documentApi.list(claim.id));
+  }
+
+  if (!claim) return <div className="text-slate-500">Loading…</div>;
+
+  const canReview = ["CLAIMS_OFFICER","SENIOR_MANAGER","ADMIN"].includes(user.role);
+  const canFraud = ["FRAUD_INVESTIGATOR","SENIOR_MANAGER","ADMIN"].includes(user.role);
+  const approvalRule =
+    claim.claimAmount < 50000 ? "Auto-approval tier (< ₹50,000)" :
+    claim.claimAmount <= 500000 ? "Claims Officer review (₹50K – ₹5L)" :
+    "Senior Manager approval (> ₹5L)";
+
+  return (
+    <div className="space-y-4">
+      <Link to="/claims" className="inline-flex items-center text-sm text-brand-600 gap-1"><ArrowLeft className="w-4 h-4" />Back to claims</Link>
+
+      <div className="card p-6">
+        <div className="flex justify-between items-start flex-wrap gap-3">
+          <div>
+            <div className="text-sm text-slate-500">Claim Number</div>
+            <div className="text-2xl font-bold font-mono">{claim.claimNumber}</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className={`badge ${statusColor(claim.status)}`}>{claim.status}</span>
+            <span className={`badge ${riskColor(claim.riskLevel)}`}>{claim.riskLevel} • score {claim.fraudScore}</span>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-6 mt-6">
+          <Info label="Policy" value={policy ? <Link to={`/policies/${policy.id}`} className="text-brand-600 font-mono">{policy.policyNumber}</Link> : "—"} />
+          <Info label="Category" value={claim.category} />
+          <Info label="Claim Amount" value={inr(claim.claimAmount)} />
+          <Info label="Coverage" value={inr(policy?.coverageAmount || 0)} />
+          <Info label="Incident Date" value={claim.incidentDate} />
+          <Info label="Submitted" value={claim.submissionDate} />
+          <Info label="Verification" value={claim.verification || "Passed"} />
+          <Info label="Approval Route" value={approvalRule} />
+        </div>
+        <div className="mt-6">
+          <div className="text-xs uppercase text-slate-500 tracking-wider">Incident Description</div>
+          <p className="mt-1 text-slate-700">{claim.description}</p>
+        </div>
+      </div>
+
+      {/* Fraud panel */}
+      <div className="card p-6">
+        <h3 className="font-semibold flex items-center gap-2"><ShieldCheck className="w-5 h-5 text-brand-600" />AI Fraud Detection</h3>
+        <div className="grid md:grid-cols-3 gap-4 mt-4">
+          <FraudStat label="Fraud Score" value={`${claim.fraudScore}/100`} tone={claim.riskLevel} />
+          <FraudStat label="Risk Level" value={claim.riskLevel} tone={claim.riskLevel} />
+          <FraudStat label="Recommendation" value={
+            claim.riskLevel === "LOW" ? "Normal approval flow" :
+            claim.riskLevel === "MEDIUM" ? "Manual review required" :
+            "Escalate to fraud investigation"
+          } tone={claim.riskLevel} />
+        </div>
+        <div className="mt-4 h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+          <div className={`h-full ${claim.riskLevel === "HIGH" ? "bg-red-500" : claim.riskLevel === "MEDIUM" ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${claim.fraudScore}%` }} />
+        </div>
+        <p className="text-xs text-slate-500 mt-2">Score generated by Python ML Service (RandomForest). Stored in <code>fraud_results</code> table.</p>
+      </div>
+
+      {/* Verification issues */}
+      {claim.verificationIssues?.length > 0 && (
+        <div className="card p-6 border-amber-300 bg-amber-50">
+          <h3 className="font-semibold flex items-center gap-2 text-amber-800"><AlertTriangle className="w-5 h-5" />Verification Issues</h3>
+          <ul className="list-disc ml-6 mt-2 text-sm text-amber-900">
+            {claim.verificationIssues.map((i, idx) => <li key={idx}>{i}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {/* Documents */}
+      <div className="card">
+        <div className="px-5 py-4 border-b border-slate-200 flex justify-between items-center">
+          <h3 className="font-semibold">Supporting Documents</h3>
+          <label className="btn-secondary cursor-pointer">
+            <Upload className="w-4 h-4" />Upload
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={handleUpload} />
+          </label>
+        </div>
+        <ul className="divide-y divide-slate-100">
+          {docs.map((d) => (
+            <li key={d.id} className="flex items-center justify-between px-5 py-3">
+              <div className="flex items-center gap-3">
+                <FileText className="w-5 h-5 text-slate-400" />
+                <div>
+                  <div className="text-sm font-medium">{d.name}</div>
+                  <div className="text-xs text-slate-500">{d.type} • {d.size} • {d.uploadedAt}</div>
+                </div>
+              </div>
+              <button onClick={() => handleDelete(d.id)} className="text-red-500 hover:text-red-700"><Trash2 className="w-4 h-4" /></button>
+            </li>
+          ))}
+          {docs.length === 0 && <li className="px-5 py-6 text-center text-slate-500 text-sm">No documents uploaded.</li>}
+        </ul>
+      </div>
+
+      {/* Workflow actions */}
+      {(canReview || canFraud) && (
+        <div className="card p-6">
+          <h3 className="font-semibold flex items-center gap-2"><CheckCircle2 className="w-5 h-5 text-emerald-600" />Workflow Actions</h3>
+          <textarea className="input mt-3" rows={3} placeholder="Add review note…" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div className="flex flex-wrap gap-2 mt-3">
+            {(canReview ? officerActions : fraudActions).map((s) => (
+              <button key={s} onClick={() => handleStatus(s)} className={`btn ${s === "Approved" ? "btn-primary" : s === "Rejected" ? "btn-danger" : "btn-secondary"}`}>{s}</button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Info({ label, value }) {
+  return (
+    <div>
+      <div className="text-xs uppercase text-slate-500 tracking-wider">{label}</div>
+      <div className="font-medium text-slate-800 mt-1">{value}</div>
+    </div>
+  );
+}
+function FraudStat({ label, value, tone }) {
+  const c = { LOW: "border-emerald-200 bg-emerald-50", MEDIUM: "border-amber-200 bg-amber-50", HIGH: "border-red-200 bg-red-50" }[tone];
+  return (
+    <div className={`rounded-lg border p-4 ${c}`}>
+      <div className="text-xs uppercase text-slate-500">{label}</div>
+      <div className="text-lg font-bold text-slate-900 mt-1">{value}</div>
+    </div>
+  );
+}
