@@ -9,9 +9,9 @@
 		<relativePath/>
 	</parent>
 	<groupId>com.insurance</groupId>
-	<artifactId>insurance-backend</artifactId>
+	<artifactId>backend</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name>insurance-backend</name>
+	<name>backend</name>
 	<description>Insurance Claim Processing and Fraud Detection System</description>
 
 	<properties>
